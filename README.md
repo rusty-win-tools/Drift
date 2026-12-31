@@ -75,6 +75,23 @@ Removing a workset never removes source files.
 
 From Hub or a shortcut, `Drift.exe --handoff "C:\Example\Baseline.json"` uses the same import flow as a drop. Review one Drift snapshot before choosing whether to save it.
 
+## WinUI 3 preview
+
+The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
+and Worksets under `%LOCALAPPDATA%\Rusty\Drift.WinUI`. The release downloads
+still use the original interface; some features and shortcuts differ.
+
+From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+for MSVC, Visual C++ tools and the Windows SDK:
+
+```powershell
+dotnet build .\winui\RustyDrift.csproj -c Release -r win-x64
+cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
+```
+
+Open `RustyDrift.exe` in the build output. Keep `rusty-drift-engine.exe` and
+the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
 ## Build
 
 Use current stable Rust MSVC, Visual Studio C++ build tools and the Windows SDK. `cargo test --locked` runs synthetic inventory and comparison tests. Run `.\release.ps1` from the repository root for a release build.

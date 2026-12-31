@@ -1,0 +1,11 @@
+#[path = r"..\..\..\src\capture.rs"]
+pub mod capture;
+#[path = r"..\..\..\src\compare.rs"]
+pub mod compare;
+pub mod desk;
+#[path = r"..\..\..\src\library.rs"]
+pub mod library;
+#[path = r"..\..\..\src\model.rs"]
+pub mod model;
+#[path = r"..\..\..\src\registry.rs"]
+pub mod registry;
