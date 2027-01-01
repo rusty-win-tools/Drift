@@ -19,12 +19,14 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, string> _renameDrafts = [];
     private readonly List<(StackPanel Panel, ProgressBar Bar, TextBlock Label)> _progress = [];
     private readonly TextBox _librarySearch = new() { PlaceholderText = "Find by name or date" };
-    private readonly ListView _library = new();
+    private readonly SnapshotList _library = new();
     private readonly ScrollViewer _details = new();
-    private readonly TextBlock _libraryStatus = Caption("");
+    private readonly Border _libraryEmpty = new();
+    private readonly Border _libraryRecords = new();
+    private readonly TextBlock _libraryStatus = Note("");
     private readonly Expander _issues = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
     private readonly TextBox _name = new() { Header = "Snapshot name", MaxLength = 160 };
-    private readonly TextBlock _nameHint = Caption("");
+    private readonly TextBlock _nameHint = Note("");
     private readonly StackPanel _captureIntro = Stack();
     private readonly StackPanel _review = Stack();
     private readonly Button _cancel = new() { Content = "Cancel capture", Visibility = Visibility.Collapsed };
@@ -38,35 +40,69 @@ public sealed partial class MainWindow
         return panel;
     }
 
-    private static StackPanel Line(params UIElement[] children)
+    private static TextBlock Note(string text)
     {
-        var panel = Stack(children);
-        panel.Orientation = Orientation.Horizontal;
-        panel.VerticalAlignment = VerticalAlignment.Bottom;
-        return panel;
+        var note = Caption(text);
+        note.TextWrapping = TextWrapping.Wrap;
+        note.TextTrimming = TextTrimming.None;
+        note.IsTextSelectionEnabled = true;
+        return note;
     }
 
-    private static Grid Across(params FrameworkElement[] children)
+    private static TextBlock TitleText(string text)
     {
-        var grid = new Grid { ColumnSpacing = 10 };
-        foreach (var child in children)
+        var title = Heading(text);
+        title.TextWrapping = TextWrapping.Wrap;
+        title.TextTrimming = TextTrimming.None;
+        title.IsTextSelectionEnabled = true;
+        return title;
+    }
+
+    private static Grid SnapshotCounts(int[] counts)
+    {
+        string[] labels = ["Software", "Updates", "Drivers", "Startup"];
+        return RustyUi.Tiles(labels.Select((label, i) => RustyUi.Cells(
+            (RustyUi.Cell(label, muted: true), 1.1), (RustyUi.Cell(counts[i].ToString("N0"), true), 1))), 148, 4);
+    }
+
+    private sealed partial class SnapshotList : ListView
+    {
+        private sealed record Entry(Snapshot Snapshot, string Role);
+
+        public void Show(Snapshot[] snapshots, string? a, string? b) =>
+            ItemsSource = snapshots.Select(s => new Entry(s, s.Id == a ? s.Id == b ? "A + B" : "A" : s.Id == b ? "B" : "")).ToArray();
+
+        protected override void PrepareContainerForItemOverride(DependencyObject element, object item)
         {
-            Grid.SetColumn(child, grid.ColumnDefinitions.Count);
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.Children.Add(child);
+            base.PrepareContainerForItemOverride(element, item);
+            if (element is not ListViewItem container || item is not Entry entry) return;
+            var card = entry.Snapshot;
+            string status = card.Warnings == 0 ? "All sources read" : $"{card.Warnings} limited sources";
+            var identity = Stack(RustyUi.Cell(card.Name), RustyUi.Cell(card.Date, muted: true));
+            var counts = Stack(RustyUi.Cell($"{card.Counts.Sum():N0} items", true), RustyUi.Cell(status, true, true));
+            identity.Spacing = counts.Spacing = 3;
+            FrameworkElement role = entry.Role.Length > 0 ? RustyUi.Badge(entry.Role) : new Grid();
+            container.Content = RustyUi.Cells((identity, 1.75), (counts, 1.15), (role, .5));
+            var description = $"{entry.Role} {card.Label}   •   {card.Counts.Sum():N0} items   •   {status}";
+            AutomationProperties.SetName(container, description);
+            ToolTipService.SetToolTip(container, description);
         }
-        return grid;
     }
 
-    private static Grid Pane(FrameworkElement tools, FrameworkElement body)
+    private static ScrollViewer Workspace(FrameworkElement header, FrameworkElement content, ListView list, ScrollViewer details)
     {
-        var grid = new Grid { RowSpacing = 12 };
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition());
-        Grid.SetRow(body, 1);
-        grid.Children.Add(tools);
-        grid.Children.Add(body);
-        return grid;
+        var page = new ScrollViewer { Content = Stack(header, content) };
+        list.ItemContainerStyle = StyleFor("ResultItem");
+        list.MaxHeight = 400;
+        void Fit()
+        {
+            double room = Math.Clamp(page.ActualHeight - header.ActualHeight - 12, 320, 960);
+            list.MaxHeight = room - 32;
+            details.MaxHeight = page.ActualWidth >= 790 ? room : double.PositiveInfinity;
+        }
+        page.SizeChanged += (_, _) => Fit();
+        header.SizeChanged += (_, _) => Fit();
+        return page;
     }
 
     private static TextBlock Body(string text) => new()
@@ -77,7 +113,7 @@ public sealed partial class MainWindow
     private StackPanel Progress()
     {
         var bar = new ProgressBar();
-        var label = Caption("");
+        var label = Note("");
         var panel = Stack(label, bar);
         panel.Visibility = Visibility.Collapsed;
         _progress.Add((panel, bar, label));
@@ -117,18 +153,18 @@ public sealed partial class MainWindow
         BuildBrowser(_inventory);
         BuildCapture();
         AddPage("Guide", "\uE946", new ScrollViewer { Content = Stack(
-            Card(Stack(Heading("Compare two points in time"),
+            RustyUi.Pair(Card(Stack(Heading("Compare two points in time"),
                 Body("Capture before making a change. Inspect coverage, save, repeat after the change and use Compare latest two. For a different pair, use A and B in Library. Compare the same PC and account; Drift cannot verify their identity."),
-                Line(ActionButton("Library", () => { GoTo(0); return Task.CompletedTask; }), ActionButton("Capture", () => { GoTo(3); return Task.CompletedTask; })))),
+                RustyUi.Toolbar(ActionButton("Library", () => { GoTo(0); return Task.CompletedTask; }), ActionButton("Capture", () => { GoTo(3); return Task.CompletedTask; })))),
             Card(Stack(Heading("What the inventory measures"),
                 Body("Software uses visible desktop Uninstall registrations, not portable apps or the complete Store catalog. QFE is not the complete update history. Driver data comes from signed-driver inventory."),
-                Body("Startup records selected Run names and approval hints, not commands, services or scheduled tasks. Dates are supplied by Windows. Captures are sequential, not an atomic image."))),
-            Card(Stack(Heading("Interpreting changes"),
+                Body("Startup records selected Run names and approval hints, not commands, services or scheduled tasks. Dates are supplied by Windows. Captures are sequential, not an atomic image."))), 700),
+            RustyUi.Pair(Card(Stack(Heading("Interpreting changes"),
                 Body("Items match by fingerprint within a source. In a complete software source, a unique name and publisher can also link a replacement registration. Verify those matches. Missing entries on a partial side stay unverified."),
                 Body("Category totals include every row before filtering. Select a category or provider to see its records. All changes CSV includes changed and unverified fields regardless of filters; it cannot be imported."))),
             Card(Stack(Heading("Privacy and recovery"),
-                Body("Snapshots are unencrypted and can identify software, devices, versions and dates. Export private JSON backups. Refresh after external file changes. Inaccessible files are left untouched. Delete only removes a confirmed preview copy. Drift cannot roll back system changes."),
-                Caption("Ctrl+N capture   •   Ctrl+O import   •   Ctrl+E export   •   F5 refresh Library   •   Ctrl+F search   •   Ctrl+1–5 views")))) });
+                Body("Snapshots are unencrypted and can identify software, devices, versions and dates. Export private JSON backups. Refresh after external file changes. Inaccessible files are left untouched. Delete only removes the confirmed local copy. Drift cannot roll back system changes."),
+                Note("Ctrl+N capture   •   Ctrl+O import   •   Ctrl+E export   •   F5 refresh Library   •   Ctrl+F search   •   Ctrl+1–5 views"))), 700)) });
         ReceivePathsAsync = inputs => _busy || _pending
             ? throw new InvalidOperationException("Finish the active operation or save or discard your pending snapshot before importing.")
             : Import(inputs);
@@ -248,11 +284,14 @@ public sealed partial class MainWindow
         });
         var clear = IconButton("\uE711", "Clear library search");
         clear.Click += (_, _) => _librarySearch.Text = "";
-        var tools = Stack(Progress(), _issues, Row(new FontIcon { Glyph = "\uE721" }, _librarySearch, Line(clear, latest)), _libraryStatus);
-        var commands = Line(ActionButton("Refresh", Refresh), ActionButton("Import…", () => Import(null)),
+        var search = Row(new FontIcon { Glyph = "\uE721", FontSize = 15 }, _librarySearch, clear);
+        var tools = Stack(Progress(), _issues, Card(Stack(Row(new Grid(), search, latest), _libraryStatus)));
+        var commands = RustyUi.Toolbar(ActionButton("Refresh", Refresh), ActionButton("Import…", () => Import(null)),
             ActionButton("Capture", () => { GoTo(3); return Task.CompletedTask; }, true));
         bool loaded = false;
-        AddPage("Library", "\uE8B7", Pane(tools, Across(_library, _details)), async () =>
+        _libraryRecords.Child = RustyUi.Pair(Card(_library), _details, 790);
+        _libraryRecords.Visibility = _libraryEmpty.Visibility = Visibility.Collapsed;
+        AddPage("Library", "\uE8B7", Workspace(tools, Stack(_libraryEmpty, _libraryRecords), _library, _details), async () =>
         {
             if (loaded) { ShowLibrary(_selected?.Id); return; }
             await Refresh();
@@ -263,34 +302,34 @@ public sealed partial class MainWindow
     private void ShowLibrary(string? selection)
     {
         _matches = _cards.Where(c => c.Label.Contains(_librarySearch.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
-        _library.Visibility = ShowIf(_matches.Length > 0);
-        Grid.SetColumn(_details, _matches.Length > 0 ? 1 : 0);
-        Grid.SetColumnSpan(_details, _matches.Length > 0 ? 1 : 2);
+        _libraryRecords.Visibility = ShowIf(_matches.Length > 0);
+        _libraryEmpty.Visibility = ShowIf(_matches.Length == 0);
         string? a = _cards.ElementAtOrDefault(_comparison.A.SelectedIndex)?.Id;
         string? b = _cards.ElementAtOrDefault(_comparison.B.SelectedIndex)?.Id;
-        _library.ItemsSource = _matches.Select(c =>
-            $"{(c.Id == a ? "A   " : "")}{(c.Id == b ? "B   " : "")}{c.Label}\n" +
-            $"{c.Counts.Sum():N0} items   •   {(c.Warnings == 0 ? "All sources read" : $"{c.Warnings} limited sources")}").ToArray();
-        _libraryStatus.Text = $"{_matches.Length} of {_cards.Length} snapshots   •   Newest first   •   Refresh checks the preview library only";
+        _library.Show(_matches, a, b);
+        _libraryStatus.Text = $"{_matches.Length:N0} of {_cards.Length:N0} snapshots   •   Newest first   •   Refresh checks the local library only";
         if (_matches.Length == 0)
         {
             _selected = null;
-            _details.Content = _cards.Length == 0
-                ? Card(Stack(Heading("What changed on this PC?"),
-                    Body("Capture a baseline before an installation or update. Capture again afterwards to compare software, drivers, updates and startup entries."),
-                    Body("Nothing is scanned automatically. Drop one Drift JSON file or use Import to review a backup without modifying the original."),
-                    ActionButton("Capture a baseline", () => { GoTo(3); return Task.CompletedTask; }, true)))
-                : Card(Body("No matching snapshots. Try a different name or date."));
+            _details.Content = null;
+            _libraryEmpty.Child = _cards.Length == 0
+                ? Stack(RustyUi.Empty("\uE8B7", "Start with a baseline",
+                    "Capture before an installation or update, then again afterwards to compare software, drivers, updates and startup entries."),
+                    RustyUi.Toolbar(ActionButton("Capture a baseline", () => { GoTo(3); return Task.CompletedTask; }, true),
+                        ActionButton("Import JSON…", () => Import(null))),
+                    Note("Nothing is scanned automatically. You can also drop one Drift JSON file to review it without modifying the original."))
+                : RustyUi.Empty("\uE721", "No matching snapshots", "Try a different name or date, or clear your search.");
             return;
         }
         _library.SelectedIndex = Math.Max(0, Array.FindIndex(_matches, c => c.Id == selection));
+        if (selection != null) _library.ScrollIntoView(_library.SelectedItem);
     }
 
     private void LibraryDetails(Snapshot snapshot)
     {
         int index = Array.IndexOf(_cards, snapshot);
         var name = new TextBox { Header = "Saved name", Text = _renameDrafts.GetValueOrDefault(snapshot.Id, snapshot.Name), MaxLength = 160 };
-        var nameHint = Caption("");
+        var nameHint = Note("");
         void EditName()
         {
             if (name.Text == snapshot.Name) _renameDrafts.Remove(snapshot.Id);
@@ -300,9 +339,9 @@ public sealed partial class MainWindow
         }
         name.TextChanged += (_, _) => EditName();
         EditName();
-        var info = Stack(Heading(snapshot.Name), Body(snapshot.Date),
-            Body($"Software   {snapshot.Counts[0]:N0}    •    Updates   {snapshot.Counts[1]:N0}\nDrivers   {snapshot.Counts[2]:N0}    •    Startup   {snapshot.Counts[3]:N0}"),
-            Body(snapshot.Warnings > 0 ? $"{snapshot.Warnings} sources have limited coverage." : "All eight sources were read."));
+        var info = Stack(TitleText(snapshot.Name), Note(snapshot.Date),
+            RustyUi.Inset(SnapshotCounts(snapshot.Counts)),
+            Note(snapshot.Warnings > 0 ? $"{snapshot.Warnings} sources have limited coverage." : "All eight sources were read."));
         Task Assign(bool baseline)
         {
             if (_busy) return Task.CompletedTask;
@@ -311,16 +350,14 @@ public sealed partial class MainWindow
             Notify($"{snapshot.Name} set as {(baseline ? "baseline A" : "target B")}. Open Compare to review the pair.");
             return Task.CompletedTask;
         }
-        info.Children.Add(Line(ActionButton("Inspect", () =>
+        info.Children.Add(RustyUi.Toolbar(ActionButton("Inspect", () =>
         {
             if (_busy) return Task.CompletedTask;
             _inventory.B.SelectedIndex = index;
             return OpenBrowser(_inventory);
-        }, true), ActionButton("Export JSON…", () => Export(snapshot.Id, snapshot.Name))));
-        info.Children.Add(Line(ActionButton("Use as A", () => Assign(true)), ActionButton("Use as B", () => Assign(false))));
-        info.Children.Add(name);
-        info.Children.Add(nameHint);
-        info.Children.Add(Line(ActionButton("Rename", () => Run("Checking the saved copy…", async () =>
+        }, true), ActionButton("Export JSON…", () => Export(snapshot.Id, snapshot.Name)),
+            ActionButton("Use as A", () => Assign(true)), ActionButton("Use as B", () => Assign(false))));
+        var edits = RustyUi.Toolbar(ActionButton("Rename", () => Run("Checking the saved copy…", async () =>
         {
             if (name.Text == snapshot.Name) { Notify("Enter a different name."); return; }
             var catalog = await CallAsync(new { op = "rename", id = snapshot.Id, name = name.Text });
@@ -331,10 +368,11 @@ public sealed partial class MainWindow
         ActionButton("Delete…", () => Run("Checking the saved copy…", async () =>
         {
             if (!await ConfirmAsync("Delete this snapshot permanently?",
-                $"{snapshot.Label}\n\nOnly the local preview copy will be removed. Export it first if you might need it. Programs, settings and imported files are not affected.", "Delete permanently")) return;
+                $"{snapshot.Label}\n\nOnly the local copy will be removed. Export it first if you might need it. Programs, settings and imported files are not affected.", "Delete permanently")) return;
             SetCatalog(await CallAsync(new { op = "delete", id = snapshot.Id, confirmed = true }));
             Notify("Deleted the local snapshot.", InfoBarSeverity.Success);
-        }))));
+        })));
+        info.Children.Add(Stack(name, nameHint, edits));
         _details.Content = Card(info);
         _details.ChangeView(null, 0, null, true);
     }
@@ -384,14 +422,14 @@ public sealed partial class MainWindow
             ShowProgress("Stopping inventory…");
             await CallAsync(new { op = "cancel" });
         });
-        _captureIntro.Children.Add(Card(Stack(Heading("Read this PC once"),
+        _captureIntro.Children.Add(RustyUi.Pair(Card(Stack(Heading("Read this PC once"),
             Body("Read visible uninstall registrations, Windows QFE updates, signed-driver inventory, selected Run names and approval markers. Windows PowerShell runs fixed local queries without a profile."),
-            Body("Startup commands, product keys and device serials are not requested as fields. Identifiers are hashed, not anonymous. Only save a snapshot after reviewing its coverage."),
-            Line(ActionButton("Start capture", Capture, true), ActionButton("Import JSON…", () => Import(null))))));
-        _captureIntro.Children.Add(Card(Stack(Heading("Your preview library"),
-            Body(@"Saved copies are unencrypted under %LOCALAPPDATA%\Rusty\Drift.WinUI\snapshots. Keep names private. This preview does not open or change your classic library."),
-            Body("Up to 512 snapshots • 24 MiB and 20,000 entries each. Drop one Drift JSON file to review it."))));
-        AddPage("Capture", "\uE8AB", new ScrollViewer { Content = Stack(Progress(), _cancel, _name, _nameHint, _captureIntro, _review) });
+            Note("Startup commands, product keys and device serials are not requested as fields. Identifiers are hashed, not anonymous. Review coverage before saving."),
+            RustyUi.Toolbar(ActionButton("Start capture", Capture, true), ActionButton("Import JSON…", () => Import(null))))),
+            Card(Stack(Heading("Local library"),
+                Body(@"Saved copies are unencrypted under %LOCALAPPDATA%\Rusty\Drift.WinUI\snapshots. Keep names private. This library is separate from your classic snapshots."),
+                Note("Up to 512 snapshots • 24 MiB and 20,000 entries each. Drop one Drift JSON file to review it."))), 710, 1.1));
+        AddPage("Capture", "\uE8AB", new ScrollViewer { Content = Stack(Progress(), _cancel, Card(Stack(_name, _nameHint)), _captureIntro, _review) });
     }
 
     private Task Capture() => Run("Starting inventory…", async () =>
@@ -445,18 +483,17 @@ public sealed partial class MainWindow
         _captureIntro.Visibility = Visibility.Collapsed;
         _name.Text = preview.GetProperty("name").ToString();
         _review.Children.Clear();
-        _review.Children.Add(Heading(imported ? "Review imported snapshot" : "Review capture"));
-        _review.Children.Add(Body($"{preview.GetProperty("total")} items   •   {preview.GetProperty("date")}   •   {preview.GetProperty("warnings")} limited sources"));
-        var counts = preview.GetProperty("counts");
-        _review.Children.Add(Body($"{counts[0]} software   •   {counts[1]} updates   •   {counts[2]} drivers   •   {counts[3]} startup"));
-        if (imported) _review.Children.Add(Body("Imported data is not authenticated. Verify the name, date and source coverage. The original file will stay untouched."));
-        _review.Children.Add(Line(ActionButton(imported ? "Save a local copy" : "Save snapshot", () => Run("Saving the snapshot…", async () =>
+        var summary = Stack(Heading(imported ? "Review imported snapshot" : "Review capture"),
+            Note($"{preview.GetProperty("total").GetInt32():N0} items   •   {preview.GetProperty("date")}   •   {preview.GetProperty("warnings")} limited sources"),
+            SnapshotCounts(preview.GetProperty("counts").EnumerateArray().Select(x => x.GetInt32()).ToArray()));
+        if (imported) summary.Children.Add(Body("Imported data is not authenticated. Verify the name, date and source coverage. The original file will stay untouched."));
+        summary.Children.Add(RustyUi.Toolbar(ActionButton(imported ? "Save a local copy" : "Save snapshot", () => Run("Saving the snapshot…", async () =>
         {
             var catalog = await CallAsync(new { op = "save", name = _name.Text });
             EndReview();
             SetCatalog(catalog, saved: true);
             GoTo(0);
-            Notify("Snapshot saved in the preview library.", InfoBarSeverity.Success);
+            Notify("Snapshot saved in the local library.", InfoBarSeverity.Success);
             await LoadBrowser(_inventory);
             Notify("Snapshot saved. Inspect its records or use it as target B.", InfoBarSeverity.Success);
         }), true), ActionButton("Discard", () => Run("Discarding the preview…", async () =>
@@ -465,7 +502,8 @@ public sealed partial class MainWindow
             EndReview();
             Notify("Preview discarded. Nothing was saved.");
         }))));
-        _review.Children.Add(Coverage(preview, ""));
+        _review.Children.Add(Card(summary));
+        _review.Children.Add(Coverage(preview));
         GoTo(3);
     }
 
