@@ -30,17 +30,20 @@ public sealed partial class MainWindow
         public ComboBox Source { get; } = Choices("Source", "All sources");
         public TextBox Query { get; } = new() { PlaceholderText = "Name, version, publisher or field" };
         public CheckBox Sort { get; } = new() { Content = "A–Z", MinWidth = 64 };
-        public TextBlock Metrics { get; } = Body("");
-        public StackPanel Commands { get; } = Line();
+        public StackPanel Metrics { get; } = Stack();
+        public Panel Commands { get; } = RustyUi.Toolbar();
         public StackPanel Summary { get; } = Stack();
-        public TextBlock Range { get; } = Caption("");
-        public Button Previous { get; } = new() { Content = "Previous" };
-        public Button Next { get; } = new() { Content = "Next" };
+        public TextBlock Range { get; } = Note("");
+        public Button Previous { get; } = IconButton("\uE76B", "Previous records");
+        public Button Next { get; } = IconButton("\uE76C", "Next records");
         public ListView List { get; } = new();
         public ScrollViewer Detail { get; } = new();
-        public Grid Records { get; } = new();
-        public ScrollViewer Other { get; } = new();
-        public ScrollViewer Intro { get; } = new();
+        public StackPanel Filters { get; } = Stack();
+        public StackPanel Records { get; } = Stack();
+        public Border Results { get; } = new();
+        public StackPanel Empty { get; } = Stack();
+        public Border Other { get; } = new();
+        public Border Intro { get; } = new();
         public JsonElement Overview { get; set; }
         public JsonElement[] Items { get; set; } = [];
         public int Offset { get; set; }
@@ -59,9 +62,10 @@ public sealed partial class MainWindow
             Overview = default;
             Id = null;
             Items = [];
-            List.ItemsSource = null;
-            Detail.Content = Other.Content = null;
-            Commands.Visibility = Summary.Visibility = Records.Visibility = Other.Visibility = Visibility.Collapsed;
+            List.Items.Clear();
+            Detail.Content = Other.Child = null;
+            Empty.Visibility = Results.Visibility = Visibility.Collapsed;
+            Commands.Visibility = Summary.Visibility = Filters.Visibility = Records.Visibility = Other.Visibility = Visibility.Collapsed;
             Intro.Visibility = Visibility.Visible;
         }
 
@@ -79,7 +83,8 @@ public sealed partial class MainWindow
         var title = comparison ? "Compare" : "Inventory";
         view.A.Header = "A • Baseline";
         view.B.Header = comparison ? "B • Target" : "Saved snapshot";
-        var buttons = Line();
+        var buttons = RustyUi.Toolbar();
+        buttons.VerticalAlignment = VerticalAlignment.Bottom;
         if (comparison)
         {
             buttons.Children.Add(ActionButton("Swap", () =>
@@ -107,22 +112,22 @@ public sealed partial class MainWindow
             }));
         }
         buttons.Children.Add(ActionButton(comparison ? "Compare A → B" : "Inspect", () => OpenBrowser(view), true));
-        var choices = Row(new Grid(), comparison ? Across(view.A, view.B) : view.B, buttons);
+        var choices = Row(new Grid(), comparison ? RustyUi.Pair(view.A, view.B, 510) : view.B, buttons);
         view.A.SelectionChanged += (_, _) => view.Clear();
         view.B.SelectionChanged += (_, _) => view.Clear();
         view.Commands.Children.Add(ActionButton(comparison ? "All changes CSV…" : "Export JSON…", () => ExportBrowser(view)));
-        view.Intro.Content = Card(Stack(Heading(comparison ? "Compare two points in time" : "Explore a saved snapshot"),
-            Body(comparison
+        view.Intro.Child = Stack(RustyUi.Empty(comparison ? "\uE8AB" : "\uE9F9",
+            comparison ? "Compare two points in time" : "Explore a saved snapshot", comparison
                 ? "Use an earlier snapshot as A and a later snapshot as B. Compare the same PC and account; Drift cannot verify their origin. Check coverage before interpreting missing items."
                 : "Select a saved snapshot to inspect software, updates, drivers and startup entries. This does not read the current PC."),
-            Line(ActionButton("Library", () => { GoTo(0); return Task.CompletedTask; }),
-                ActionButton("Capture", () => { GoTo(3); return Task.CompletedTask; }))));
+            RustyUi.Toolbar(ActionButton("Library", () => { GoTo(0); return Task.CompletedTask; }),
+                ActionButton("Capture", () => { GoTo(3); return Task.CompletedTask; })));
+        view.Mode.Width = 184;
         view.Summary.Children.Add(Row(view.Mode, view.Metrics, new Grid()));
         view.Mode.SelectionChanged += (_, _) => ShowMode(view);
         AutomationProperties.SetName(view.Query, $"Search {title} by name or field");
         AutomationProperties.SetName(view.Sort, "Sort by name across categories");
         AutomationProperties.SetName(view.List, comparison ? "Comparison records" : "Inventory records");
-        view.Status.Visibility = ShowIf(comparison);
         view.Query.KeyDown += async (_, args) =>
         {
             if (args.Key is not (VirtualKey.Enter or VirtualKey.Escape)) return;
@@ -132,15 +137,17 @@ public sealed partial class MainWindow
         };
         view.Previous.Click += async (_, _) => await GuardAsync(() => Filter(view, Math.Max(0, view.Offset - 100)));
         view.Next.Click += async (_, _) => await GuardAsync(() => Filter(view, view.Offset + 100));
-        var filters = Stack(Row(new Grid(), Across(view.Category, view.Source, view.Query), Line(view.Status, view.Sort)),
-            Row(Line(ActionButton("Apply", () => Filter(view, 0), true), ActionButton("Reset", () =>
+        var fields = new List<FrameworkElement> { view.Query, view.Category, view.Source };
+        if (comparison) fields.Add(view.Status);
+        view.Filters.Children.Add(RustyUi.Tiles(fields, 185, fields.Count));
+        view.Filters.Children.Add(Row(new Grid(), RustyUi.Toolbar(view.Sort, ActionButton("Apply", () => Filter(view, 0), true), ActionButton("Reset", () =>
             {
                 view.ResetFilters();
                 return Filter(view, 0);
-            })), view.Range, Line(view.Previous, view.Next)));
-        var split = Across(view.List, view.Detail);
-        split.ColumnDefinitions[1].Width = new GridLength(1.25, GridUnitType.Star);
-        view.Records.Children.Add(Pane(filters, split));
+            })), RustyUi.Toolbar(view.Range, view.Previous, view.Next)));
+        view.Results.Child = RustyUi.Pair(Card(view.List), view.Detail, 790, .8);
+        view.Records.Children.Add(view.Empty);
+        view.Records.Children.Add(view.Results);
         view.List.SelectionChanged += (_, _) =>
         {
             int index = view.List.SelectedIndex;
@@ -148,12 +155,10 @@ public sealed partial class MainWindow
             view.Detail.Content = Fields(view.Items[index], view);
             view.Detail.ChangeView(null, 0, null, true);
         };
-        var body = new Grid();
-        body.Children.Add(view.Intro);
-        body.Children.Add(view.Records);
-        body.Children.Add(view.Other);
+        var tools = Stack(Progress(), Card(Stack(choices, view.Summary, view.Filters)));
+        var page = Workspace(tools, Stack(view.Intro, view.Records, view.Other), view.List, view.Detail);
         view.Clear();
-        AddPage(title, comparison ? "\uE8AB" : "\uE9F9", Pane(Stack(Progress(), choices, view.Summary), body), commands: view.Commands);
+        AddPage(title, comparison ? "\uE8AB" : "\uE9F9", page, commands: view.Commands);
     }
 
     private Task OpenBrowser(Browser view) => Run(view.Comparison ? "Matching identities and comparing fields…" : "Reading inventory…", () => LoadBrowser(view));
@@ -178,12 +183,14 @@ public sealed partial class MainWindow
         var after = data.GetProperty("after");
         int warnings = after.GetProperty("warnings").GetInt32();
         if (comparison) warnings += data.GetProperty("before").GetProperty("warnings").GetInt32();
-        string summary = comparison
-            ? $"{data.GetProperty("added")} added   •   {data.GetProperty("removed")} removed   •   {data.GetProperty("changed")} changed   •   {data.GetProperty("unverified")} unverified   •   {data.GetProperty("same")} unchanged"
-            : $"{after.GetProperty("total")} items   •   {after.GetProperty("date")}";
-        if (warnings != 0) summary += $"\n{warnings} limited source readings. Review Source coverage.";
-        if (data.GetProperty("reverse").GetBoolean()) summary += "\nA is newer than B. Changes are shown in reverse time order.";
-        view.Metrics.Text = summary;
+        view.Metrics.Children.Clear();
+        Border Count(string key, string label) => RustyUi.Badge($"{data.GetProperty(key).GetInt32():N0} {label}");
+        view.Metrics.Children.Add(comparison
+            ? RustyUi.Toolbar(Count("added", "added"), Count("removed", "removed"), Count("changed", "changed"),
+                Count("unverified", "unverified"), Count("same", "unchanged"))
+            : Note($"{after.GetProperty("total").GetInt32():N0} items   •   {after.GetProperty("date")}"));
+        if (warnings != 0) view.Metrics.Children.Add(Note($"{warnings} limited source readings. Review Source coverage."));
+        if (data.GetProperty("reverse").GetBoolean()) view.Metrics.Children.Add(Note("A is newer than B. Changes are shown in reverse time order."));
         view.Intro.Visibility = Visibility.Collapsed;
         view.Commands.Visibility = view.Summary.Visibility = Visibility.Visible;
         view.Source.ItemsSource = after.GetProperty("coverage").EnumerateArray()
@@ -227,23 +234,56 @@ public sealed partial class MainWindow
         if (offset >= total && offset != 0) { await LoadRows(view, 0); return; }
         view.Offset = offset;
         view.Items = response.GetProperty("rows").EnumerateArray().ToArray();
-        view.List.ItemsSource = view.Items.Select(row =>
-            $"{row.GetProperty(view.Comparison ? "status" : "category")}   •   {row.GetProperty("name")}\n{row.GetProperty("summary")}").ToArray();
+        view.List.Items.Clear();
+        foreach (var row in view.Items)
+        {
+            string label = row.GetProperty(view.Comparison ? "status" : "category").ToString();
+            string name = row.GetProperty("name").ToString();
+            string summary = row.GetProperty("summary").ToString();
+            var heading = RustyUi.Cell(name);
+            heading.TextWrapping = TextWrapping.Wrap;
+            heading.MaxLines = 2;
+            var subject = Stack(heading, RustyUi.Cell(summary, muted: true));
+            subject.Spacing = 3;
+            var entry = new ListViewItem { Content = RustyUi.Cells((subject, 2.3), (RustyUi.Cell(label), 1)) };
+            AutomationProperties.SetName(entry, $"{label}   •   {name}\n{summary}");
+            ToolTipService.SetToolTip(entry, $"{name}\n{summary}");
+            view.List.Items.Add(entry);
+        }
         view.Range.Text = total == 0 ? "No matches" : $"{offset + 1:N0}–{offset + view.Items.Length:N0} of {total:N0}";
         view.Previous.Visibility = view.Next.Visibility = ShowIf(total > 100);
         view.Previous.IsEnabled = offset > 0;
         view.Next.IsEnabled = offset + 100 < total;
-        if (view.Items.Length > 0) view.List.SelectedIndex = 0;
-        else view.Detail.Content = Card(Body(status == "Differences" && view.Query.Text.Trim().Length == 0
-            ? "No observed differences in this selection. Show unchanged items or review source coverage."
-            : "No records match these filters. Reset the filters or check the source coverage."));
+        view.Results.Visibility = ShowIf(view.Items.Length > 0);
+        view.Empty.Visibility = ShowIf(view.Items.Length == 0);
+        if (view.Items.Length > 0)
+        {
+            view.List.SelectedIndex = 0;
+            view.List.ScrollIntoView(view.List.SelectedItem);
+        }
+        else
+        {
+            view.Detail.Content = null;
+            bool unchanged = status == "Differences" && view.Query.Text.Trim().Length == 0;
+            view.Empty.Children.Clear();
+            view.Empty.Children.Add(RustyUi.Empty("\uE721", unchanged ? "No observed differences" : "No matching records",
+                unchanged ? "Show unchanged items or check how completely each source was read."
+                    : "Reset the filters or review source coverage."));
+            var actions = RustyUi.Toolbar(ActionButton("Review coverage", () => { view.Mode.SelectedIndex = 2; return Task.CompletedTask; }));
+            if (unchanged) actions.Children.Add(ActionButton("Include unchanged", () =>
+            {
+                view.Status.SelectedItem = "All";
+                return Filter(view, 0);
+            }));
+            view.Empty.Children.Add(actions);
+        }
     }
 
     private void ShowMode(Browser view)
     {
         if (view.Overview.ValueKind != JsonValueKind.Object) return;
         int mode = view.Mode.SelectedIndex;
-        view.Records.Visibility = ShowIf(mode == 0);
+        view.Filters.Visibility = view.Records.Visibility = ShowIf(mode == 0);
         view.Other.Visibility = ShowIf(mode != 0);
         var data = view.Overview;
         Task ShowSource(string source)
@@ -257,23 +297,28 @@ public sealed partial class MainWindow
         }
         if (mode == 2)
         {
-            var target = Coverage(data.GetProperty("after"), view.Comparison ? "B • " : "", ShowSource);
-            view.Other.Content = Stack(Body("Missing entries on incomplete sides are unverified, not confirmed additions or removals."),
-                view.Comparison ? Across(Coverage(data.GetProperty("before"), "A • ", ShowSource), target) : target);
+            view.Other.Child = Coverage(data.GetProperty("after"), ShowSource, view.Comparison ? data.GetProperty("before") : null);
+            return;
         }
         if (mode != 1) return;
         var items = data.GetProperty("categories").EnumerateArray().ToArray();
         int peak = Math.Max(1, items.Max(c => Math.Max(c.GetProperty("count").GetInt32(), c.GetProperty("unverified").GetInt32())));
-        var breakdown = Stack(Heading(view.Comparison ? "Confirmed changes by category" : "Inventory by category"),
-            Body("Counts include every item before filtering. Choose a category to see the matching records."));
+        var breakdown = Stack(Heading(view.Comparison ? "Changes by category" : "Inventory by category"),
+            Note("Counts include every item before filtering. Select a bar to open the matching records."));
+        Grid CategoryLine(FrameworkElement label, FrameworkElement amount, FrameworkElement? unknown = null) =>
+            unknown == null ? RustyUi.Cells((label, 1), (amount, 3))
+                : RustyUi.Cells((label, 1), (amount, 1.6), (unknown, 1.6));
+        breakdown.Children.Add(CategoryLine(Caption("Category"), Caption(view.Comparison ? "Confirmed" : "Items"),
+            view.Comparison ? Caption("Unverified") : null));
         foreach (var item in items)
         {
             int count = item.GetProperty("count").GetInt32();
             string name = item.GetProperty("name").ToString();
             int unverified = item.GetProperty("unverified").GetInt32();
-            Grid CategoryRow(int amount, string? status)
+            Button CategoryAction(int amount, string? status)
             {
-                var bar = new ProgressBar { Maximum = peak, Value = amount, Opacity = status == "Unverified" ? .55 : 1 };
+                var bar = new ProgressBar { Maximum = peak, Value = amount, Opacity = status == "Unverified" ? .55 : 1,
+                    VerticalAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(bar, $"{name} {status}: {amount:N0}");
                 var action = ActionButton(status ?? name, () =>
                 {
@@ -284,32 +329,78 @@ public sealed partial class MainWindow
                     view.Mode.SelectedIndex = 0;
                     return Filter(view, 0);
                 });
-                action.Width = 112;
+                var number = RustyUi.Cell($"{amount:N0}", true);
+                number.MinWidth = 59;
+                action.Content = Row(new Grid(), bar, number);
+                action.HorizontalAlignment = action.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 action.IsEnabled = amount > 0;
-                AutomationProperties.SetName(action, $"Show {status} {name} records");
-                return Row(action, bar, Label($"{amount:N0}"));
+                AutomationProperties.SetName(action, $"Show {amount:N0} {status} {name} records");
+                return action;
             }
-            if (view.Comparison)
-            {
-                breakdown.Children.Add(Label(name));
-                breakdown.Children.Add(CategoryRow(count, "Confirmed"));
-                breakdown.Children.Add(CategoryRow(unverified, "Unverified"));
-            }
-            else breakdown.Children.Add(CategoryRow(count, null));
+            breakdown.Children.Add(CategoryLine(RustyUi.Cell(name), CategoryAction(count, view.Comparison ? "Confirmed" : null),
+                view.Comparison ? CategoryAction(unverified, "Unverified") : null));
         }
-        view.Other.Content = Card(breakdown);
+        view.Other.Child = Card(breakdown);
     }
 
-    private Border Coverage(JsonElement snapshot, string prefix, Func<string, Task>? inspect = null)
+    private Border Coverage(JsonElement snapshot, Func<string, Task>? inspect = null, JsonElement? before = null)
     {
-        var panel = Stack(Heading($"{prefix}{snapshot.GetProperty("name")}"), Body(snapshot.GetProperty("date").ToString()));
+        var panel = Stack(Heading("Source coverage"));
+        var baseline = before?.GetProperty("coverage").EnumerateArray().ToDictionary(s => s.GetProperty("source").ToString());
+        if (before is JsonElement a)
+        {
+            panel.Children.Add(RustyUi.Pair(
+                Note($"A · {a.GetProperty("name")}\n{a.GetProperty("date")}"),
+                Note($"B · {snapshot.GetProperty("name")}\n{snapshot.GetProperty("date")}"), 580));
+            panel.Children.Add(Note("Missing entries on incomplete sides are unverified, not confirmed additions or removals."));
+        }
+        Grid Reading(string name, JsonElement? target = null)
+        {
+            bool header = target == null;
+            var cells = new List<(FrameworkElement, double)>();
+            var label = RustyUi.Cell(name, muted: header);
+            label.TextWrapping = TextWrapping.Wrap;
+            cells.Add((label, 2.35));
+            void Add(string prefix, JsonElement? reading)
+            {
+                var state = RustyUi.Cell(reading?.GetProperty("status").ToString() ?? $"{prefix}Status", muted: header);
+                state.TextWrapping = TextWrapping.Wrap;
+                cells.Add((state, 1.22));
+                cells.Add((RustyUi.Cell(reading?.GetProperty("count").GetInt32().ToString("N0") ?? $"{prefix}Items", true, header), .85));
+            }
+            if (baseline != null) Add("A · ", header ? null : baseline[name]);
+            Add(baseline == null ? "" : "B · ", target);
+            var row = RustyUi.Cells(cells.ToArray());
+            row.Padding = new Thickness(8, 3, 8, 3);
+            return row;
+        }
+        panel.Children.Add(Reading("Source"));
         foreach (var source in snapshot.GetProperty("coverage").EnumerateArray())
         {
             string sourceName = source.GetProperty("source").ToString();
-            if (inspect == null) panel.Children.Add(Label(sourceName));
-            else panel.Children.Add(ActionButton(sourceName, () => inspect(sourceName)));
-            panel.Children.Add(Body($"{source.GetProperty("status")}    •    {source.GetProperty("count")} items"));
-            if (source.GetProperty("note").ToString() is { Length: > 0 } note) panel.Children.Add(Body(note));
+            var line = Reading(sourceName, source);
+            if (inspect == null) panel.Children.Add(line);
+            else
+            {
+                var action = ActionButton(sourceName, () => inspect(sourceName));
+                action.Style = StyleFor("SubtleButtonStyle");
+                action.HorizontalAlignment = action.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                action.Padding = new Thickness(0);
+                action.Content = line;
+                string summary = $"{source.GetProperty("status")}, {source.GetProperty("count")} items";
+                if (baseline != null)
+                {
+                    var previous = baseline[sourceName];
+                    summary = $"A: {previous.GetProperty("status")}, {previous.GetProperty("count")} items. B: {summary}";
+                }
+                AutomationProperties.SetName(action, $"Show records for {sourceName}. {summary}");
+                ToolTipService.SetToolTip(action, $"Show {sourceName} records");
+                panel.Children.Add(action);
+            }
+            if (baseline != null && baseline[sourceName].GetProperty("note").ToString() is { Length: > 0 } previousNote)
+                panel.Children.Add(Note($"A · {previousNote}"));
+            if (source.GetProperty("note").ToString() is { Length: > 0 } note)
+                panel.Children.Add(Note(baseline == null ? note : $"B · {note}"));
         }
         return Card(panel);
     }
@@ -317,26 +408,35 @@ public sealed partial class MainWindow
     private static Border Fields(JsonElement item, Browser view)
     {
         bool comparison = view.Comparison;
-        var title = Heading(item.GetProperty("name").ToString());
-        title.TextWrapping = TextWrapping.Wrap;
         string status = item.GetProperty("status").ToString();
-        var panel = Stack(title, Body($"{status}   •   {item.GetProperty("source")}"));
+        var panel = Stack(TitleText(item.GetProperty("name").ToString()),
+            RustyUi.Toolbar(RustyUi.Badge(status), Note(item.GetProperty("source").ToString())));
         if (status == "Unverified")
-            panel.Children.Add(Body("An item or field is missing where coverage is limited. Check Sources before interpreting this result."));
+            panel.Children.Add(Note("An item or field is missing where coverage is limited. Check Source coverage before interpreting this result."));
         if (item.GetProperty("rekeyed").GetBoolean())
-            panel.Children.Add(Body("Registration changed. Matched by unique name and publisher within one complete source. Verify the match."));
+            panel.Children.Add(Note("Registration changed. Matched by unique name and publisher within one complete source. Verify the match."));
         if (item.GetProperty("category").ToString() == "Startup")
-            panel.Children.Add(Body("Approval markers are undocumented hints, not proof of launch state. No command text is recorded."));
-        if (comparison) panel.Children.Add(Across(
-            Body($"A • {view.Overview.GetProperty("before").GetProperty("name")}"),
-            Body($"B • {view.Overview.GetProperty("after").GetProperty("name")}")));
+            panel.Children.Add(Note("Approval markers are undocumented hints, not proof of launch state. No command text is recorded."));
+        if (comparison) panel.Children.Add(RustyUi.Cells(
+            (Note($"A • {view.Overview.GetProperty("before").GetProperty("name")}"), 1),
+            (Note($"B • {view.Overview.GetProperty("after").GetProperty("name")}"), 1)));
         foreach (var field in item.GetProperty("fields").EnumerateArray())
         {
             string? left = field[1].GetString(), right = field[2].GetString();
-            panel.Children.Add(Caption(comparison && left != right ? $"{field[0]}   •   different" : field[0].ToString()));
-            panel.Children.Add(comparison ? Across(Body(left ?? "—"), Body(right ?? "—")) : Body(right ?? "—"));
+            string label = field[0].ToString();
+            if (label == "Name" && (!comparison || left == right)) continue;
+            if (comparison)
+            {
+                var values = RustyUi.Cells((Body(left ?? "—"), 1), (Body(right ?? "—"), 1));
+                var fieldName = Note(left != right ? $"{label}   •   different" : label);
+                if (left != right) fieldName.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                var row = Stack(fieldName, values);
+                row.Spacing = 4;
+                panel.Children.Add(row);
+            }
+            else panel.Children.Add(RustyUi.Cells((Note(label), 1), (Body(right ?? "—"), 1.85)));
         }
-        panel.Children.Add(Caption($"Identity: {item.GetProperty("identity")}…   •   — means not recorded"));
+        panel.Children.Add(Note($"Identity: {item.GetProperty("identity")}…   •   — means not recorded"));
         return Card(panel);
     }
 }
